@@ -4,7 +4,7 @@
   <img src="./demonstration/logo.png" alt="Hypr-wallpicker Logo" width="250">
 </div>
 
-Hypr-wallpicker a standalone hexagonal wallpaper selector... for Both Wayland and X11!
+A hexagonal wallpaper picker for Wayland and X11.
 
 ![showcase](./demonstration/showcase.gif)
 
@@ -16,10 +16,6 @@ Hypr-wallpicker a standalone hexagonal wallpaper selector... for Both Wayland an
 * **Transition:** Integrates with `awww` to trigger ripple transitions directly from the absolute screen coordinates of the clicked hex tile.
 * **Color extraction support:** It supports `matugen` upon selection to dynamically adjust your system theme color based on the chosen wallpaper.
 
-By utilizing raw `C` and `Raylib`, it bypasses the overhead and bloated dependencies typical of modern JS/Electron UI frameworks.
-
-This tool adheres to the Unix philosophy, it handles the visual selection of wallpapers and delegates the actual desktop drawing to Wayland daemons (`awww`) and theming engines (`matugen`) via standard shell commands. 
-
 ### Core / Build Dependencies
 
 To build `hypr-wallpicker`, you need:
@@ -29,34 +25,9 @@ To build `hypr-wallpicker`, you need:
 - CMake
 - Git (including submodule support)
 - Platform development libraries required by raylib.
+- For Wayland builds: `pkg-config`, `wayland-client`, `xkbcommon`, `wayland-scanner`, and `wlr-protocols` development files.
 
-**raylib 6.2 is included as a pinned Git submodule** under `vendor/raylib/`.
-
-A system-installed raylib package is no longer required. 
-
-The build system compiles the vendored raylib source into a static library (`libraylib.a`) and links it with the application. This ensures a consistent raylib version across builds without depending on the distribution's installed raylib release.
-
-#### raylib Build Configuration
-
-raylib is compiled through CMake with customized build options:
-
-```
--DCMAKE_BUILD_TYPE=Release
--DBUILD_SHARED_LIBS=OFF 
--DCMAKE_POLICY_VERSION_MINIMUM=3.10 
--DBUILD_EXAMPLES=OFF 
--DCUSTOMIZE_BUILD=ON 
--DSUPPORT_FILEFORMAT_JPG=ON
--DSUPPORT_MODULE_RAUDIO=ON 
--DSUPPORT_FILEFORMAT_MOD=OFF 
--DSUPPORT_FILEFORMAT_XM=OFF
-```
-
-The main application source is compiled with `-O2 -Wall -Wextra -Werror`. 
-
-raylib is compiled separately using CMake, using `--parallel` to speep up compilation.
-
-Static linking applies to raylib, other system libraries may remain dynamically linked.
+raylib is included as a Git submodule and built automatically. See the [Makefile](Makefile) for the build options.
 
 ---
 
@@ -65,35 +36,30 @@ Static linking applies to raylib, other system libraries may remain dynamically 
 Clone the repository with its Git submodules:
 
 ```bash
-git clone --recurse-submodules https://github.com/Horizon0427/hypr-wallpicker.git
+git clone --recurse-submodules https://github.com/Unixcraft-Studios/hypr-wallpicker.git
 cd hypr-wallpicker
 ```
 
-Build the release binary:
+Choose a build for your desktop:
 
 ```bash
-make
+make BACKEND=wayland   # Native Wayland
+make                   # X11 (default)
+make BACKEND=both      # Wayland and X11
 ```
+
+You can run the result with `./wallpicker`. On Hyprland, match the window class `wallpicker` in a fullscreen rule.
 
 #### Install
 
-Install the binary to `/usr/local/bin`:
+To install a Wayland build to `/usr/local/bin`:
 
 ```bash
-sudo make install
+sudo make BACKEND=wayland install
 ```
 
-Remove the installed binary:
+For an X11 or combined build, use the same `BACKEND` you chose above. To remove the installed binary, run `sudo make uninstall`.
 
-```bash
-sudo make uninstall
-```
-
-Reinstall the main binary:
-
-```bash
-sudo make reinstall
-```
 ---
 
 #### Run
@@ -109,38 +75,18 @@ Run with a custom wallpaper directory:
 ```bash
 wallpicker /path/to/wallpapers
 ```
+
+Use `wallpicker --ui-scale 0.8` for a smaller grid or `--ui-scale 1.25` for a larger one. The default is `1.0`.
+
 The first time you use this program, it will generate cached files of wallpapers.
 
-> The build system compiles raylib 6.2 from the vendored source and links it with `hypr-wallpicker`. `hypr-wallpicker` does not require or interfere with your system build of raylib if you have one.
-
-To force fresh raylib CMake build:
-
-```bash
-rm -rf vendor/raylib/build
-make
-```
 ---
 
 ### Runtime Behavior
 
-`hypr-wallpicker` itself only handles wallpaper selection and thumbnail caching.
+On Wayland compositors that support layer-shell, such as Hyprland and Sway, the Wayland build sets the selected image as a static wallpaper on all monitors. If another wallpaper service covers it, stop that service.
 
-When a wallpaper is selected, it:
-
-1. checks for an optional user hook at
-   `~/.config/hypr-wallpicker/apply-wallpaper.sh`
-2. if no hook is present, it falls back to the built-in apply behavior
-
-The built-in fallback is currently **Hyprland/Wayland-oriented**.
-
----
-
-### Built-in Fallback Runtime Integrations (No User Hook)
-
-If no user hook is installed, the built-in fallback may use `awww` *(optional)* for animated wallpaper transitions **if available**. 
-
-
->The built-in fallback is intentionally kept bare-minimum. To use color extraction or reload desktop components, please configure a custom hook.
+An executable `~/.config/hypr-wallpicker/apply-wallpaper.sh` takes priority. Use a hook for animated transitions, theming, or your preferred wallpaper tool. On X11, the supplied i3 hook uses `feh`. Outside the native Wayland path, the built-in fallback uses `awww` if available.
 
 ---
 
@@ -165,7 +111,7 @@ If you use the provided X11 example hook, the exact runtime tools depend on your
 Common options include:
 
 - `i3wm` **(required)**
-- `feh` or `nitrogen` - set wallpaper on X11
+- `feh` - set wallpaper with the example hook (or adapt it to use `nitrogen`)
 - ![Pythonic-Palette-Generator](https://github.com/Unixcraft-Studios/Pythonic-Palette-Generator) / `pywal` *(optional)* - generate colors from the selected wallpaper.
 - `rofi` *(optional)* - often used in place of `dmenu`(default).
 - `polybar` *(optional)* - often used in place of `i3bar`(default).

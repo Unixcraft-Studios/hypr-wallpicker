@@ -6,9 +6,13 @@
 #include "raylib.h"
 #include "ui.h"
 #include "wallpaper.h"
+#ifdef WALLPICKER_WAYLAND
+#include "wayland.h"
+#endif
 
 #include <errno.h>
 #include <getopt.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -71,13 +75,17 @@ AppConfig AppConfigFromArgs(int argc, char **argv) {
   config.window_height = DEFAULT_WINDOW_HEIGHT;
   config.renderer.cols = DEFAULT_COLS;
   config.renderer.spacing = DEFAULT_SPACING;
+  config.renderer.ui_scale = 1.0f;
   config.renderer.angle = 0.0f; // vertical by default
   config.backend = DetectSessionBackend();
 
-  static struct option long_options[] = {{"cols", required_argument, 0, 'c'},
-                                         {"spacing", required_argument, 0, 's'},
-                                         {"angle", required_argument, 0, 'a'},
-                                         {0, 0, 0, 0}};
+  enum { OPT_UI_SCALE = 256 };
+  static struct option long_options[] = {
+      {"cols", required_argument, 0, 'c'},
+      {"spacing", required_argument, 0, 's'},
+      {"angle", required_argument, 0, 'a'},
+      {"ui-scale", required_argument, 0, OPT_UI_SCALE},
+      {0, 0, 0, 0}};
 
   int opt;
   int option_index = 0;
@@ -120,6 +128,18 @@ AppConfig AppConfigFromArgs(int argc, char **argv) {
       } else {
         fprintf(stderr,
                 "Warning: Invalid angle '%s', falling back to default 0.0\n",
+                optarg);
+      }
+      break;
+    }
+    case OPT_UI_SCALE: {
+      errno = 0;
+      float scale = strtof(optarg, &endptr);
+      if (errno == 0 && *endptr == '\0' && isfinite(scale) && scale > 0.0f) {
+        config.renderer.ui_scale = scale;
+      } else {
+        fprintf(stderr,
+                "Warning: Invalid UI scale '%s', falling back to default 1.0\n",
                 optarg);
       }
       break;
@@ -167,6 +187,9 @@ int AppRun(const AppConfig *config) {
 
   SetConfigFlags(FLAG_WINDOW_TRANSPARENT | FLAG_WINDOW_UNDECORATED);
   InitWindow(config->window_width, config->window_height, "wallpicker");
+#ifdef WALLPICKER_WAYLAND
+  InitWaylandPicker();
+#endif
 
   app.angle = config->renderer.angle;
   if (!InitWallpaperResources(&app)) {
@@ -191,14 +214,17 @@ int AppRun(const AppConfig *config) {
 
   SelectionResult result = RunUI(&app, config);
 
-  if (result.valid) {
-    ApplyWallpaper(result.full_target_path, result.rel_x, result.rel_y);
+  AppShutdown(&app);
+
+  int exit_code = 0;
+  if (result.valid &&
+      !ApplyWallpaper(result.full_target_path, result.rel_x, result.rel_y,
+                      config->backend == SESSION_BACKEND_WAYLAND)) {
+    exit_code = 1;
   }
 
   FreeSelectionResult(&result);
-
-  AppShutdown(&app);
-  return 0;
+  return exit_code;
 }
 
 static void AppShutdown(App *app) {

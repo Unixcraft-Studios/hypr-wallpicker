@@ -58,7 +58,11 @@ SelectionResult RunUI(App *app, const AppConfig *config) {
   result.valid = false;
 
   while (!WindowShouldClose()) {
-    Vector2 mousePoint = GetMousePosition();
+    Camera2D camera = {
+        .offset = {GetScreenWidth() / 2.0f, GetScreenHeight() / 2.0f},
+        .zoom = renderer->ui_scale,
+    };
+    Vector2 mousePoint = GetScreenToWorld2D(GetMousePosition(), camera);
 
     float wheel = GetMouseWheelMove();
     if (wheel != 0.0f && layout.max_scroll_amplitude > 0.0f) {
@@ -86,12 +90,8 @@ SelectionResult RunUI(App *app, const AppConfig *config) {
       local_x -= layout.center_x;
       local_y = local_y - layout.center_y + ui.scroll_offset;
 
-      float rot_x = local_x * layout.cos_angle - local_y * layout.sin_angle;
-      float rot_y = local_x * layout.sin_angle + local_y * layout.cos_angle;
-
-      float currentX = GetScreenWidth() / 2.0f + rot_x;
-      float currentY = GetScreenHeight() / 2.0f + rot_y;
-
+      float currentX = local_x * layout.cos_angle - local_y * layout.sin_angle;
+      float currentY = local_x * layout.sin_angle + local_y * layout.cos_angle;
       app->wallpapers[i].render_x = currentX;
       app->wallpapers[i].render_y = currentY;
 
@@ -121,20 +121,19 @@ SelectionResult RunUI(App *app, const AppConfig *config) {
           (targetColor - app->wallpapers[i].currentColor) * 0.15f;
     }
 
-    RenderWallpapers(app, hoveredIndex, renderer->angle);
+    RenderWallpapers(app, hoveredIndex, renderer->angle, camera);
 
     if (hoveredIndex != -1 && IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
       result.valid = true;
       result.full_target_path =
           JoinPath(app->wp_dir, app->wallpapers[hoveredIndex].filename);
 
-      float relX =
-          app->wallpapers[hoveredIndex].render_x / (float)GetScreenWidth();
-      float relY =
-          (GetScreenHeight() - app->wallpapers[hoveredIndex].render_y) /
-          (float)GetScreenHeight();
-      result.rel_x = relX;
-      result.rel_y = relY;
+      const Wallpaper *selected = &app->wallpapers[hoveredIndex];
+      Vector2 center = GetWorldToScreen2D(
+          (Vector2){selected->render_x, selected->render_y}, camera);
+      result.rel_x = fminf(1.0f, fmaxf(0.0f, center.x / (float)GetScreenWidth()));
+      result.rel_y =
+          fminf(1.0f, fmaxf(0.0f, 1.0f - center.y / (float)GetScreenHeight()));
 
       break;
     }

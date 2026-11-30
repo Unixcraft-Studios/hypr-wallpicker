@@ -11,6 +11,7 @@ wallpicker \- interactive wallpaper selector with hexagonal thumbnail UI
 [\fB\-c\fR \fIn\fR]
 [\fB\-s\fR \fIpx\fR]
 [\fB\-a\fR \fIdeg\fR]
+[\fB\-\-ui\-scale\fR \fIfactor\fR]
 [\fIdirectory\fR]
 .SH DESCRIPTION
 .B wallpicker
@@ -39,6 +40,9 @@ Set the gap between adjacent hexagons to \fIpx\fR pixels.
 .TP
 .BR \-a ", " \-\-angle " " \fIdeg\fR
 Rotate the grid layout by \fIdeg\fR degrees clockwise.
+.TP
+.BI \-\-ui\-scale " factor"
+Scale the picker grid by a positive factor. The default is 1.0.
 .TP
 .I directory
 A single optional positional argument specifying the directory to scan for wallpaper images.
@@ -72,13 +76,19 @@ Required by \fBwallpicker\fR to resolve the default wallpaper directory, cache d
 .TP
 .B XDG_CACHE_HOME
 Optional base directory for the thumbnail cache.
+.TP
+.B XDG_RUNTIME_DIR
+Directory for the native Wayland wallpaper PID file.
+.TP
+.B WAYLAND_DISPLAY
+Wayland display used by the native wallpaper backend.
 .SH EXIT STATUS
 .TP
 .B 0
 Normal success.
 .TP
 .B >0
-Non-zero on initialization, path resolution, memory allocation, or setup failures.
+Non-zero on initialization, path resolution, memory allocation, setup, or native wallpaper application failures.
 .SH EXAMPLES
 Launch with the default wallpaper directory:
 .PP
@@ -103,13 +113,19 @@ Launch with an absolute path and custom grid layout:
 .SH NOTES
 application links statically against the pinned raylib submodule, built with JPG/JPEG support enabled
 
-The built-in fallback logic is intentionally minimal right now.
-It only conditionally attempts to execute
+Builds made with BACKEND=wayland or BACKEND=both provide a native static wallpaper
+fallback for Wayland compositors supporting wlr-layer-shell.
+With no executable user hook, a clean background process decodes and crops the
+image to fill each output, replaces any previous instance, and waits for events
+while idle. It exits on Wayland disconnect or SIGTERM.
+Stop any other wallpaper service before using this backend.
+
+Other build/session combinations conditionally attempt to execute
 .BR awww (1)
 if the binary is present in the system path.
 All legacy post-commands (such as symlinking, matugen execution, and hyprland reloads) are currently commented out in the source code.
 
-Custom hooks are the intended portability path for handling differences between Wayland and X11 environments for now.
+Custom hooks provide additional wallpaper engines and theming commands.
 
 Official documentation and updates can be found at the project repository:
 .UR https://github.com/Unixcraft-Studios/hypr-wallpicker

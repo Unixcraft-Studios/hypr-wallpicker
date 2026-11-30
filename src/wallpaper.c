@@ -228,6 +228,7 @@ static bool LoadSingleWallpaper(App *app, const char *filename) {
       wp->filename = NULL;
       goto cleanup;
     }
+    SetTextureFilter(wp->tex, TEXTURE_FILTER_BILINEAR);
 
     wp->currentScale = 1.0f;
     wp->currentColor = 130.0f;

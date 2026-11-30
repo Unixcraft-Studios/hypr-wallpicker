@@ -46,6 +46,7 @@ typedef struct {
 typedef struct {
   int cols;
   float spacing;
+  float ui_scale;
   float angle;
 } RendererConfig;
 

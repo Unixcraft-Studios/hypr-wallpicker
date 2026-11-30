@@ -1,6 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "apply.h"
+#ifdef WALLPICKER_WAYLAND
+#include "wayland.h"
+#endif
 
 #include <limits.h>
 #include <stdbool.h>
@@ -12,26 +15,20 @@
 #define PATH_MAX 4096
 #endif
 
-static bool RunUserHook(const char *wall_path, const char *relX_str,
-                        const char *relY_str) {
+static bool GetUserHook(char *hook_path, size_t size) {
   const char *home = getenv("HOME");
   if (home == NULL) {
     return false;
   }
 
-  char hook_path[PATH_MAX];
-  int n = snprintf(hook_path, sizeof(hook_path),
+  int n = snprintf(hook_path, size,
                    "%s/.config/hypr-wallpicker/apply-wallpaper.sh", home);
 
-  if (n < 0 || (size_t)n >= sizeof(hook_path)) {
+  if (n < 0 || (size_t)n >= size) {
     return false;
   }
 
-  if (access(hook_path, X_OK) == 0) {
-    execl("/bin/sh", "sh", hook_path, wall_path, relX_str, relY_str, NULL);
-    perror("execl user hook failed");
-  }
-  return false;
+  return access(hook_path, X_OK) == 0;
 }
 
 static bool RunBuiltinFallback(const char *wall_path, const char *relX_str,
@@ -66,7 +63,17 @@ static bool RunBuiltinFallback(const char *wall_path, const char *relX_str,
   return false;
 }
 
-bool ApplyWallpaper(const char *wall_path, float rel_x, float rel_y) {
+bool ApplyWallpaper(const char *wall_path, float rel_x, float rel_y,
+                    bool wayland_session) {
+  char hook_path[PATH_MAX];
+  bool has_hook = GetUserHook(hook_path, sizeof(hook_path));
+#ifdef WALLPICKER_WAYLAND
+  if (!has_hook && wayland_session) {
+    return ApplyWaylandWallpaper(wall_path);
+  }
+#else
+  (void)wayland_session;
+#endif
   char relX_str[32];
   char relY_str[32];
 
@@ -76,9 +83,11 @@ bool ApplyWallpaper(const char *wall_path, float rel_x, float rel_y) {
   pid_t pid = fork();
 
   if (pid == 0) {
-    if (!RunUserHook(wall_path, relX_str, relY_str)) {
-      RunBuiltinFallback(wall_path, relX_str, relY_str);
+    if (has_hook) {
+      execl("/bin/sh", "sh", hook_path, wall_path, relX_str, relY_str, NULL);
+      perror("execl user hook failed");
     }
+    RunBuiltinFallback(wall_path, relX_str, relY_str);
 
     _exit(1);
   } else if (pid < 0) {

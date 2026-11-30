@@ -2,13 +2,15 @@
 #include "raylib.h"
 #include <stddef.h>
 
-void RenderWallpapers(const App *app, int hoveredIndex, float angle_deg) {
+void RenderWallpapers(const App *app, int hoveredIndex, float angle_deg,
+                      Camera2D camera) {
 
   if (app == NULL || app->wallpapers == NULL || app->wp_count <= 0)
     return;
 
   BeginDrawing();
   ClearBackground(BLANK);
+  BeginMode2D(camera);
 
   for (int i = 0; i < app->wp_count; i++) {
     if (i == hoveredIndex)
@@ -54,5 +56,6 @@ void RenderWallpapers(const App *app, int hoveredIndex, float angle_deg) {
                     8.0f, WHITE);
   }
 
+  EndMode2D();
   EndDrawing();
 }
