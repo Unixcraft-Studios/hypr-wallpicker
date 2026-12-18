@@ -28,7 +28,7 @@ typedef struct {
   bool matched;
 } MonitorOverride;
 
-/* This backend is synchronous, after the picker shuts down.
+/* This backend runs synchronously, after the picker shuts down.
  * Asynchronous X errors are collected at XSync boundaries. */
 static int x_error;
 
@@ -184,7 +184,8 @@ static bool ValidMonitor(const X11Desktop *desktop, const XRRMonitorInfo *m) {
          (int64_t)m->y + m->height <= desktop->attrs.height;
 }
 
-// Scale each RGB channel to its native TrueColor visual mask instead of assuming 0x00RRGGBB pixels.
+/* Scale each RGB channel to its native TrueColor visual mask instead
+ * of assuming every X server uses 0x00RRGGBB pixels. */
 static unsigned long PackChannel(unsigned char value, unsigned long mask) {
   unsigned shift = 0;
   while (!(mask & 1UL)) {
@@ -211,29 +212,29 @@ static bool ValidVisual(const Visual *visual) {
 
 static bool UploadMonitor(const X11Desktop *desktop, Pixmap pixmap, GC gc,
                           const XRRMonitorInfo *monitor,
-                          const WallpaperImage *source) {
-  WallpaperImage image = {0};
-  if (!CoverWallpaperImage(source, monitor->width, monitor->height, &image))
+                          const WallpaperImage *image) {
+  /* Reject mismatched dimensions instead of stretching or spilling pixels
+   * onto another monitor. The producer must fit the live XRandR rectangle. */
+  if (!image->pixels || image->width != monitor->width ||
+      image->height != monitor->height)
     return false;
 
   Display *d = desktop->display;
   XImage *xi = XCreateImage(d, desktop->attrs.visual, desktop->attrs.depth,
-                            ZPixmap, 0, NULL, image.width, image.height, 32, 0);
+                            ZPixmap, 0, NULL, image->width, image->height, 32, 0);
   if (!xi || xi->bytes_per_line <= 0 ||
-      (size_t)xi->bytes_per_line > SIZE_MAX / (size_t)image.height) {
+      (size_t)xi->bytes_per_line > SIZE_MAX / (size_t)image->height) {
     if (xi) XDestroyImage(xi);
-    FreeWallpaperImage(&image);
     return false;
   }
 
-  xi->data = calloc((size_t)xi->bytes_per_line, (size_t)image.height);
+  xi->data = calloc((size_t)xi->bytes_per_line, (size_t)image->height);
   if (!xi->data) {
     XDestroyImage(xi);
-    FreeWallpaperImage(&image);
     return false;
   }
 
-  // LUTs avoid mask/shift calculation per channel per pixel.
+  /* LUTs avoid mask/shift calculation per channel per pixel. */
   unsigned long red[256], green[256], blue[256];
   const Visual *visual = desktop->attrs.visual;
   for (unsigned i = 0; i < 256; i++) {
@@ -242,10 +243,10 @@ static bool UploadMonitor(const X11Desktop *desktop, Pixmap pixmap, GC gc,
     blue[i] = PackChannel((unsigned char)i, visual->blue_mask);
   }
 
-  const unsigned char *pixel = image.pixels;
-  for (int y = 0; y < image.height; y++) {
-    for (int x = 0; x < image.width; x++, pixel += 4) {
-      // Transparent input
+  const unsigned char *pixel = image->pixels;
+  for (int y = 0; y < image->height; y++) {
+    for (int x = 0; x < image->width; x++, pixel += 4) {
+      /* Flatten transparent input over black. */
       unsigned a = pixel[3];
       unsigned long rgb = red[(pixel[0] * a + 127) / 255] |
                           green[(pixel[1] * a + 127) / 255] |
@@ -255,9 +256,8 @@ static bool UploadMonitor(const X11Desktop *desktop, Pixmap pixmap, GC gc,
   }
 
   XPutImage(d, pixmap, gc, xi, 0, 0, monitor->x, monitor->y,
-            image.width, image.height);
+            image->width, image->height);
   XDestroyImage(xi);
-  FreeWallpaperImage(&image);
   return true;
 }
 
@@ -289,7 +289,7 @@ static bool PublishPixmap(X11Desktop *desktop, Pixmap pixmap, bool *retained) {
   if (!root_atom || !eset_atom || !own_atom)
     return false;
 
-  /* Never decode or upload images while grabbed.
+  /* Keep this grab short: never decode or upload images while grabbed.
    * XCloseDisplay releases the grab on success, after retaining resources. */
   XGrabServer(d);
   if (!TopologyUnchanged(desktop) || !SyncX(d, "check topology")) {
@@ -367,14 +367,22 @@ static bool ApplyDesktop(const char *path, MonitorOverride *overrides, int count
   Pixmap pixmap = None;
   GC gc = NULL;
   WallpaperImage source = {0};
+  WallpaperImage fitted = {0};
   const char **paths = NULL;
   bool ok = false, retained = false;
+
+  const char *backend = getenv("WALLPICKER_IMAGE_BACKEND");
+  bool use_ffmpeg = backend && !strcmp(backend, "ffmpeg");
+  if (backend && backend[0] && !use_ffmpeg && strcmp(backend, "raylib")) {
+    fprintf(stderr, "X11: WALLPICKER_IMAGE_BACKEND must be raylib or ffmpeg\n");
+    goto done;
+  }
 
   if (!ReadDesktop(&desktop) || !SyncX(d, "discover monitors"))
     goto done;
 
-  /* X11 coordinates are(usually) signed 16-bit. 
-   * Refuse rather, than wrap large virtual desktop(for now). */
+  /* Destination X11 request coordinates are signed 16-bit. Refuse rather
+   * than wrap an unusually large virtual desktop. */
   if (desktop.attrs.width <= 0 || desktop.attrs.height <= 0 ||
       desktop.attrs.width > INT16_MAX || desktop.attrs.height > INT16_MAX ||
       !ValidVisual(desktop.attrs.visual)) {
@@ -399,7 +407,8 @@ static bool ApplyDesktop(const char *path, MonitorOverride *overrides, int count
       goto done;
     }
 
-    // Cloned monitors may overlap exactly, reject ambiguous layouts.
+    /* Cloned monitors may overlap exactly. Two distinct images cannot
+     * occupy the same root pixels; reject ambiguous layouts. */
     for (int j = 0; j < i; j++) {
       XRRMonitorInfo *other = &desktop.monitors[j];
       bool overlap = m->x < other->x + other->width &&
@@ -428,26 +437,41 @@ static bool ApplyDesktop(const char *path, MonitorOverride *overrides, int count
   gc = XCreateGC(d, pixmap, 0, NULL);
   if (!gc || !SyncX(d, "create GC")) goto done;
 
-  // fill gaps in virtual desktop.
+  /* Black-fill unused gaps in the virtual desktop. */
   XSetForeground(d, gc, 0);
   XFillRectangle(d, pixmap, gc, 0, 0,
                  desktop.attrs.width, desktop.attrs.height);
 
   const char *loaded = NULL;
   for (int i = 0; i < desktop.count; i++) {
-    if (!loaded || strcmp(loaded, paths[i])) {
-      FreeWallpaperImage(&source);
-      if (!LoadWallpaperImage(paths[i], &source)) {
-        fprintf(stderr, "X11: cannot decode %s\n", paths[i]);
-        goto done;
+    const XRRMonitorInfo *m = &desktop.monitors[i];
+    /* RandR monitor dimensions are already in root coordinates, including
+     * portrait/rotation. Never swap these dimensions or use GUI geometry. */
+    bool prepared;
+    if (use_ffmpeg) {
+      prepared = CoverWallpaperFFmpeg(paths[i], m->width, m->height, &fitted);
+    } else {
+      if (!loaded || strcmp(loaded, paths[i])) {
+        FreeWallpaperImage(&source);
+        if (!LoadWallpaperImage(paths[i], &source)) {
+          fprintf(stderr, "X11: cannot decode %s\n", paths[i]);
+          goto done;
+        }
+        loaded = paths[i];
       }
-      loaded = paths[i];
+      prepared = CoverWallpaperImage(&source, m->width, m->height, &fitted);
     }
-    if (!UploadMonitor(&desktop, pixmap, gc, &desktop.monitors[i], &source) ||
+
+    if (!prepared || !UploadMonitor(&desktop, pixmap, gc, m, &fitted) ||
         !SyncX(d, "upload wallpaper")) {
-      fprintf(stderr, "X11: failed to prepare %s\n", paths[i]);
+      fprintf(stderr, "X11: failed to fit %s to %dx%d%+d%+d\n",
+              paths[i], m->width, m->height, m->x, m->y);
       goto done;
     }
+
+    printf("X11: fitted %dx%d%+d%+d via %s: %s\n", fitted.width,
+           fitted.height, m->x, m->y, use_ffmpeg ? "ffmpeg" : "raylib", paths[i]);
+    FreeWallpaperImage(&fitted);
   }
 
   XFreeGC(d, gc);
@@ -458,6 +482,7 @@ static bool ApplyDesktop(const char *path, MonitorOverride *overrides, int count
 done:
   if (gc) XFreeGC(d, gc);
   if (pixmap && !retained) XFreePixmap(d, pixmap);
+  FreeWallpaperImage(&fitted);
   FreeWallpaperImage(&source);
   free(paths);
   if (desktop.monitors) XRRFreeMonitors(desktop.monitors);
@@ -485,10 +510,8 @@ bool ApplyX11Selection(const X11Selection *selection) {
     overrides[i].name = m->name;
     overrides[i].path = m->path;
   }
-
   /* No fallback: all currently active monitors must be assigned exactly
-   * once. 
-   * ApplyDesktop queries the current geometry by monitor name. */
+   * once. ApplyDesktop queries the current geometry by monitor name. */
   if (ok) ok = ApplyDesktop(NULL, overrides, selection->count);
   free(overrides);
   return ok;
@@ -521,8 +544,6 @@ int RunX11Background(int argc, char **argv) {
     }
   }
   bool ok = ApplyDesktop(argv[0], overrides, count);
-
   free(overrides);
-
   return ok ? 0 : 1;
 }
