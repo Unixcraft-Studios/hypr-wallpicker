@@ -20,8 +20,7 @@ typedef struct {
   char *filename;
   float currentScale;
   float currentColor;
-  // Cached render coordinates to avoid redundant layout calculations in the
-  // render loop
+  // Cached render coordinates 
   float render_x;
   float render_y;
 } Wallpaper;
@@ -70,6 +69,9 @@ typedef struct {
   int img_size;
 
   float angle;
+#ifdef WALLPICKER_X11
+  const char *selection_prompt;
+#endif
 } App;
 
 AppConfig AppConfigFromArgs(int argc, char **argv);

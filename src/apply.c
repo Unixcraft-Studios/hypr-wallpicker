@@ -1,6 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "apply.h"
+#ifdef WALLPICKER_X11
+#include "x11.h"
+#endif
 #ifdef WALLPICKER_WAYLAND
 #include "wayland.h"
 #endif
@@ -29,6 +32,11 @@ static bool GetUserHook(char *hook_path, size_t size) {
   }
 
   return access(hook_path, X_OK) == 0;
+}
+
+bool HasWallpaperHook(void) {
+  char path[PATH_MAX];
+  return GetUserHook(path, sizeof(path));
 }
 
 static bool RunBuiltinFallback(const char *wall_path, const char *relX_str,
@@ -73,6 +81,11 @@ bool ApplyWallpaper(const char *wall_path, float rel_x, float rel_y,
   }
 #else
   (void)wayland_session;
+#endif
+#ifdef WALLPICKER_X11
+  if (!has_hook && !wayland_session) {
+    return ApplyX11Wallpaper(wall_path);
+  }
 #endif
   char relX_str[32];
   char relY_str[32];

@@ -1,0 +1,19 @@
+#ifndef WALLPICKER_IMAGE_H
+#define WALLPICKER_IMAGE_H
+
+#include <stdbool.h>
+
+// CPU-side RGBA8 image. No window-system or GL types cross this boundary.
+
+typedef struct {
+  unsigned char *pixels;
+  int width;
+  int height;
+} WallpaperImage;
+
+bool LoadWallpaperImage(const char *path, WallpaperImage *out);
+bool CoverWallpaperImage(const WallpaperImage *source, int width, int height,
+                         WallpaperImage *out);
+void FreeWallpaperImage(WallpaperImage *image);
+
+#endif

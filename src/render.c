@@ -57,5 +57,16 @@ void RenderWallpapers(const App *app, int hoveredIndex, float angle_deg,
   }
 
   EndMode2D();
+
+#ifdef WALLPICKER_X11
+  if (app->selection_prompt) {
+    int font = 24;
+    int width = MeasureText(app->selection_prompt, font);
+    int x = (GetScreenWidth() - width) / 2;
+    DrawRectangle(x - 12, 10, width + 24, font + 16, Fade(BLACK, 0.85f));
+    DrawText(app->selection_prompt, x, 18, font, WHITE);
+  }
+#endif
+
   EndDrawing();
 }

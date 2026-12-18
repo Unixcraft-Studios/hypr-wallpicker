@@ -7,12 +7,15 @@ BACKEND ?= x11
 ifeq ($(BACKEND),x11)
 GLFW_X11 := ON
 GLFW_WAYLAND := OFF
+
 else ifeq ($(BACKEND),wayland)
 GLFW_X11 := OFF
 GLFW_WAYLAND := ON
+
 else ifeq ($(BACKEND),both)
 GLFW_X11 := ON
 GLFW_WAYLAND := ON
+
 else
 $(error Invalid BACKEND '$(BACKEND)': use x11, wayland, or both)
 endif
@@ -41,8 +44,11 @@ LDFLAGS := -Wl,--gc-sections
 LDLIBS := -lm -ldl -lpthread -lrt
 
 ifeq ($(GLFW_X11),ON)
-LDLIBS += -lX11
+SRC += src/x11.c src/x11_state.c src/wallpaper_image.c
+CPPFLAGS += -DWALLPICKER_X11 $(shell $(PKG_CONFIG) --cflags x11 xrandr)
+LDLIBS += -lX11 -lXrandr
 endif
+
 ifeq ($(GLFW_WAYLAND),ON)
 SRC += src/wayland.c
 CPPFLAGS += -DWALLPICKER_WAYLAND -I$(BUILD) -I$(RAYLIB_DIR)/src/external/glfw/include \
@@ -99,24 +105,31 @@ $(PROTOCOL)-protocol.o: $(PROTOCOL)-protocol.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 endif
 
+
 $(TARGET): $(OBJ) $(RAYLIB_LIB)
 	$(CC) $(OBJ) $(RAYLIB_LIB) -o $@ $(LDFLAGS) $(LDLIBS)
+
 
 debug:
 	$(MAKE) BACKEND=$(BACKEND) clean
 	$(MAKE) BACKEND=$(BACKEND) CFLAGS='$(DEBUG_CFLAGS)' all
 
+
 install: $(TARGET)
 	install -d $(DESTDIR)$(BINDIR)
 	install -m 755 $(TARGET) $(DESTDIR)$(BINDIR)/wallpicker
 
+
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/wallpicker
 
+
 reinstall: install
+
 
 clean:
 	rm -f $(BUILD)/*.o $(BUILD)/*.d $(BUILD)/*-protocol.[ch] $(TARGET) wallpicker
+
 
 clean-all:
 	rm -rf build

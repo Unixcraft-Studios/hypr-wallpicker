@@ -6,6 +6,11 @@
 #include "raylib.h"
 #include "ui.h"
 #include "wallpaper.h"
+
+#ifdef WALLPICKER_X11
+#include "x11.h"
+#endif
+
 #ifdef WALLPICKER_WAYLAND
 #include "wayland.h"
 #endif
@@ -18,6 +23,48 @@
 #include <string.h>
 
 static void AppShutdown(App *app);
+
+#ifdef WALLPICKER_X11
+static int RunX11Selection(App *app, const AppConfig *config) {
+  X11Selection selection = {0};
+  if (!GetX11Selection(&selection)) {
+    AppShutdown(app);
+    return 1;
+  }
+
+  int exit_code = 0;
+  bool complete = true;
+  for (int i = 0; i < selection.count; i++) {
+    X11MonitorSelection *monitor = &selection.items[i];
+    char prompt[256];
+    snprintf(prompt, sizeof(prompt), "%d/%d  Select wallpaper for %s (%dx%d)",
+             i + 1, selection.count, monitor->name,
+             monitor->width, monitor->height);
+    app->selection_prompt = prompt;
+    SetWindowTitle(prompt);
+    printf("X11: %s at %+d%+d\n", prompt, monitor->x, monitor->y);
+
+    SelectionResult result = RunUI(app, config);
+    app->selection_prompt = NULL;
+    if (!result.valid) {
+      complete = false;
+    } else if (!result.full_target_path ||
+               !SetX11SelectionPath(monitor, result.full_target_path)) {
+      complete = false;
+      exit_code = 1;
+    }
+    FreeSelectionResult(&result);
+    if (!complete) break;
+  }
+
+  AppShutdown(app);
+  /* No desktop changes and no state writes until the last selection. */
+  if (complete && !ApplyAndSaveX11Selection(&selection))
+    exit_code = 1;
+  FreeX11Selection(&selection);
+  return exit_code;
+}
+#endif
 
 SessionBackend DetectSessionBackend(void) {
   const char *xdg_session_type = getenv("XDG_SESSION_TYPE");
@@ -211,6 +258,13 @@ int AppRun(const AppConfig *config) {
   }
 
   SetTargetFPS(60);
+
+#ifdef WALLPICKER_X11
+  if (config->backend == SESSION_BACKEND_X11) {
+    if (!HasWallpaperHook()) return RunX11Selection(&app, config);
+    printf("X11: executable user hook overrides native selection\n");
+  }
+#endif
 
   SelectionResult result = RunUI(&app, config);
 
